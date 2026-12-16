@@ -1,0 +1,198 @@
+// LOSP Lens in the LOSP ROM build: `m losp` compiles the camera (LospLens), LOSP Lens Engine
+// (LospLensEngine) and the native pipeline (libgpcam) from this source, the way LineageOS builds
+// Aperture. Gradle stays the build for the test phones (scripts/build-install.sh).
+//
+// losp/libs holds the libraries the tree does not have, at the versions Gradle uses (CameraX,
+// media3, MediaPipe, ONNX Runtime and what they need); AndroidX, Compose and Kotlin come from the
+// tree. scripts/losp-libs.py regenerates it, and the three values below, from the Gradle files.
+// losp/config.mk adds both apps to the product, with the switches that leave them out.
+
+lens_package = "app.losp.lens"
+engine_package = "app.losp.lens.engine"
+lens_version = "0.1"
+
+cc_library_shared {
+    name: "libgpcam",
+    srcs: [
+        "core/src/main/cpp/gpcam.cpp",
+        "core/src/main/cpp/portrait.cpp",
+        "core/src/main/cpp/profile.cpp",
+    ],
+    sdk_version: "current",
+    stl: "c++_static",
+    cpp_std: "c++20",
+    cflags: [
+        "-O3",
+        "-ffast-math",
+        "-fno-finite-math-only",
+    ],
+    shared_libs: [
+        "libjnigraphics",
+        "liblog",
+    ],
+    // A product app links the platform variant of its JNI library, which has no NDK sysroot.
+    header_libs: ["jni_headers"],
+}
+
+// The burst types, the native pipeline's Kotlin side and the AIDL contract between the two apps.
+java_library {
+    name: "LospLensCore",
+    srcs: [
+        "core/src/main/java/**/*.kt",
+        "core/src/main/aidl/**/*.aidl",
+    ],
+    aidl: {
+        local_include_dirs: ["core/src/main/aidl"],
+    },
+    sdk_version: "current",
+    min_sdk_version: "34",
+}
+
+// Gradle writes BuildConfig and fills the manifest placeholders; the ROM build has neither, so
+// these three rules do it with the release values.
+genrule {
+    name: "LospLens_BuildConfig",
+    out: ["app/gpcam/BuildConfig.java"],
+    cmd: "(echo 'package app.gpcam;' && " +
+        "echo 'public final class BuildConfig {' && " +
+        "echo '    public static final boolean DEBUG = false;' && " +
+        "echo '    public static final String APPLICATION_ID = \"" + lens_package + "\";' && " +
+        "echo '    public static final String BUILD_TYPE = \"release\";' && " +
+        "echo '    public static final String VERSION_NAME = \"" + lens_version + "\";' && " +
+        "echo '    public static final String ENGINE_PACKAGE = \"" + engine_package + "\";' && " +
+        "echo '    public static final boolean RAW_DUMP = false;' && " +
+        "echo '}') > $(out)",
+}
+
+// The manifests name the code's package (app.gpcam, Gradle's namespace); package_name renames the
+// app to its id, as applicationId does in Gradle.
+genrule {
+    name: "LospLens_manifest",
+    srcs: ["app/src/main/AndroidManifest.xml"],
+    out: ["AndroidManifest.xml"],
+    cmd: "sed -e 's|<manifest |<manifest package=\"app.gpcam\" |' " +
+        "-e 's|[$$]{enginePackage}|" + engine_package + "|g' $(in) > $(out)",
+}
+
+genrule {
+    name: "LospLens_release_manifest",
+    srcs: ["app/src/release/AndroidManifest.xml"],
+    out: ["AndroidManifest.xml"],
+    // Merged as a library: without uses-sdk the merger takes it for an Android 1.x library and adds
+    // the storage and phone state permissions those were granted implicitly.
+    cmd: "sed -e 's|<manifest |<manifest package=\"app.gpcam\" |' " +
+        "-e '/<manifest /a <uses-sdk android:minSdkVersion=\"34\" android:targetSdkVersion=\"34\" />' $(in) > $(out)",
+}
+
+genrule {
+    name: "LospLensEngine_manifest",
+    srcs: ["engine/src/main/AndroidManifest.xml"],
+    out: ["AndroidManifest.xml"],
+    cmd: "sed -e 's|<manifest |<manifest package=\"" + engine_package + "\" |' " +
+        "-e 's|[$$]{applicationId}|" + engine_package + "|g' $(in) > $(out)",
+}
+
+android_app {
+    name: "LospLens",
+    defaults: ["LospLens_app_libs"],
+    srcs: [
+        "app/src/main/java/**/*.kt",
+        ":LospLens_BuildConfig",
+    ],
+    resource_dirs: ["app/src/main/res"],
+    asset_dirs: ["app/src/main/assets"],
+    manifest: ":LospLens_manifest",
+    additional_manifests: [":LospLens_release_manifest"],
+    package_name: lens_package,
+    sdk_version: "current",
+    min_sdk_version: "34",
+    product_specific: true,
+    overrides: [
+        "Aperture",
+        "Camera2",
+    ],
+    static_libs: ["LospLensCore"],
+    jni_libs: ["libgpcam"],
+    use_embedded_native_libs: true,
+    // MediaPipe maps its model straight from the APK: it must be stored uncompressed.
+    aaptflags: [
+        "-0",
+        "tflite",
+    ],
+    optional_uses_libs: [
+        "androidx.camera.extensions.impl",
+        "androidx.window.extensions",
+        "androidx.window.sidecar",
+    ],
+    optimize: {
+        optimize: true,
+        shrink_resources: true,
+        proguard_flags_files: ["app/proguard-rules.pro"],
+    },
+    required: [
+        "initial-package-stopped-states-app.losp.lens",
+        "preinstalled-packages-app.losp.lens",
+    ],
+}
+
+android_app {
+    name: "LospLensEngine",
+    defaults: ["LospLens_engine_libs"],
+    srcs: ["engine/src/main/java/**/*.kt"],
+    resource_dirs: ["engine/src/main/res"],
+    asset_dirs: ["engine/src/main/assets"],
+    manifest: ":LospLensEngine_manifest",
+    sdk_version: "current",
+    min_sdk_version: "34",
+    product_specific: true,
+    static_libs: ["LospLensCore"],
+    jni_libs: ["libgpcam"],
+    use_embedded_native_libs: true,
+    aaptflags: [
+        "-0",
+        "tflite",
+        "-0",
+        "onnx",
+    ],
+    optimize: {
+        optimize: true,
+        shrink_resources: true,
+        proguard_flags_files: ["engine/proguard-rules.pro"],
+    },
+    required: [
+        "initial-package-stopped-states-app.losp.lens.engine",
+        "preinstalled-packages-app.losp.lens.engine",
+    ],
+}
+
+prebuilt_etc {
+    name: "initial-package-stopped-states-app.losp.lens",
+    product_specific: true,
+    sub_dir: "sysconfig",
+    src: "losp/etc/initial-package-stopped-states-app.losp.lens.xml",
+    filename_from_src: true,
+}
+
+prebuilt_etc {
+    name: "preinstalled-packages-app.losp.lens",
+    product_specific: true,
+    sub_dir: "sysconfig",
+    src: "losp/etc/preinstalled-packages-app.losp.lens.xml",
+    filename_from_src: true,
+}
+
+prebuilt_etc {
+    name: "initial-package-stopped-states-app.losp.lens.engine",
+    product_specific: true,
+    sub_dir: "sysconfig",
+    src: "losp/etc/initial-package-stopped-states-app.losp.lens.engine.xml",
+    filename_from_src: true,
+}
+
+prebuilt_etc {
+    name: "preinstalled-packages-app.losp.lens.engine",
+    product_specific: true,
+    sub_dir: "sysconfig",
+    src: "losp/etc/preinstalled-packages-app.losp.lens.engine.xml",
+    filename_from_src: true,
+}

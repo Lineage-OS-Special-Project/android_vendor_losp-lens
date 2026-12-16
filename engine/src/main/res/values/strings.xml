@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LOSP Lens Engine</string>
+    <string name="permission_engine">Use LOSP Lens Engine processing</string>
+</resources>

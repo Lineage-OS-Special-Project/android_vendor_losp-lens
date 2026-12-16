@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ready from the first boot, not in the stopped state of a freshly installed app. -->
+<config>
+    <initial-package-state package="app.losp.lens" stopped="false"/>
+</config>

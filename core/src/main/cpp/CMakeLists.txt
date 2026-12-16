@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.22)
+# Use the machine's shared ccache when it is installed; builds work the same without it.
+find_program(CCACHE_PROGRAM ccache)
+if(CCACHE_PROGRAM)
+  set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+endif()
+project(gpcam CXX)
+set(CMAKE_CXX_STANDARD 20)
+add_library(gpcam SHARED gpcam.cpp profile.cpp portrait.cpp)
+target_compile_options(gpcam PRIVATE -O3 -ffast-math -fno-finite-math-only)
+find_library(log-lib log)
+target_link_libraries(gpcam ${log-lib} jnigraphics)
